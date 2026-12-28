@@ -134,6 +134,15 @@ env NUVIO_IOS_DISTRIBUTION=appstore xcodebuild test \
 - Commit subjects follow Conventional Commits (`fix(scope): ...`, `feat(scope): ...`, etc.); release notes are generated from them.
 - Strict contribution policy (`CONTRIBUTING.md`): only linked bug-fix work, UI glitch fixes with before/after proof, behavior fixes tied to a linked reproducible issue, small maintenance, docs accuracy, translations, or an explicitly approved feature request. No cosmetic-only UI changes, no unapproved behavior/product/dependency/architecture changes, no drive-by refactors or bundled unrelated cleanup. Keep each PR focused on one problem and fill `.github/PULL_REQUEST_TEMPLATE.md` completely.
 
+## Local Mac setup (this machine)
+
+- Shell startup (`~/.zprofile`, sourced by `~/.zshrc`) exports Homebrew, `JAVA_HOME` (JDK 17), `ANDROID_HOME`/`ANDROID_SDK_ROOT` (`/opt/homebrew/share/android-commandlinetools`), `DEVELOPER_DIR` (`/Applications/Xcode.app/Contents/Developer`), and `~/.local/bin`. `xcode-select -p` still points at Command Line Tools; run `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer` once if system-wide selection is needed.
+- Gradle daemon uses JDK 17 via `~/.gradle/gradle.properties`; JVM test workers use JDK 21 via `~/.gradle/init.d/test-java21.gradle` because Robolectric 4.16 runs SDK 36 tests on Java 21+.
+- `local.properties` (ignored) sets `sdk.dir=/opt/homebrew/share/android-commandlinetools`. Installed: Android Studio, platform 37.1, build-tools 37.0.0, platform-tools, emulator, system image `android-36/google_apis/arm64-v8a`; AVD `Nuvio_Pixel_10_API_36`.
+- Full test run that passes locally: `NUVIO_IOS_DISTRIBUTION=full ./gradlew :composeApp:testAndroidHostTest :composeApp:iosSimulatorArm64Test -Pnuvio.android.distribution=full`. Default iOS `appstore` policy disables Usenet, so `StreamAutoPlaySelectorTest` fails unless run with `full`.
+- Xcode 27 SwiftPM rejects malformed symlinks in the upstream `onnxruntime-libs` 1.28.2 macOS binary zips. The SwiftPM artifact cache zips and checkout `Package.swift` files are locally patched; rerun `~/.local/bin/fix-nuvio-onnx-swiftpm` after cleaning DerivedData or package caches (it patches default Xcode DerivedData, `build/ios-derived*`, or paths passed as arguments). iOS full sibling dependencies (`../nuvio-engine/...`, `../nuvio-usenet-engine/...`) are already prepared.
+- Verified launches: Android APK `androidApp/build/outputs/apk/full/debug/androidApp-full-debug.apk` has debug application id `com.nuviodebug.com` (component `com.nuviodebug.com/com.nuvio.app.MainActivity`); iOS simulator bundle id is `com.nuvio.app`. `scripts/run-mobile.sh` currently references stale `composeApp` APK output/task and iOS id `com.nuvio.app.Nuvio`, so use manual `adb`/`xcrun simctl` commands until fixed upstream.
+
 ## References (load only what the task needs)
 
 - @CONTRIBUTING.md — enforced PR/issue policy and bug-report requirements.
