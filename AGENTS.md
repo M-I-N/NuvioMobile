@@ -142,4 +142,5 @@ env NUVIO_IOS_DISTRIBUTION=appstore xcodebuild test \
 - @native/usenet/README.md — Usenet binary dependency workflow (verify iOS statements against code).
 - @.github/PULL_REQUEST_TEMPLATE.md — required PR sections and policy checklist.
 - `Docs/Stremio addons refer/README.md` — upstream Stremio addon protocol reference.
+- @workflow/local_feature_branch.md — local-only workflow for keeping agent memory files out of feature-branch PRs while syncing them to the fork's `agent-memory` branch.
 <!-- Add future architecture/PRD guides here as @path/to/file.md so agents fetch them on demand instead of bloating this file. -->
