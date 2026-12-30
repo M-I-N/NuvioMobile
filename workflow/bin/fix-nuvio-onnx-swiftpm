@@ -83,9 +83,11 @@ def patch_checkout(root, shas):
             r'(\.binaryTarget\(\s*name:\s*"' + re.escape(target)
             + r'",\s*url:\s*"[^"]+",\s*checksum:\s*")([0-9a-f]+)(")'
         )
-        text, n = pat.subn(lambda m: m.group(1) + sha + m.group(3), text)
-        if n:
-            changed_targets.append(target)
+        match = pat.search(text)
+        if match is None or match.group(2) == sha:
+            continue
+        text = pat.sub(lambda m: m.group(1) + sha + m.group(3), text)
+        changed_targets.append(target)
     if changed_targets:
         open(pkg, "w").write(text)
         print(f"Patched checkout: {pkg}")
