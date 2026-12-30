@@ -134,6 +134,10 @@ env NUVIO_IOS_DISTRIBUTION=appstore xcodebuild test \
 - Commit subjects follow Conventional Commits (`fix(scope): ...`, `feat(scope): ...`, etc.); release notes are generated from them.
 - Strict contribution policy (`CONTRIBUTING.md`): only linked bug-fix work, UI glitch fixes with before/after proof, behavior fixes tied to a linked reproducible issue, small maintenance, docs accuracy, translations, or an explicitly approved feature request. No cosmetic-only UI changes, no unapproved behavior/product/dependency/architecture changes, no drive-by refactors or bundled unrelated cleanup. Keep each PR focused on one problem and fill `.github/PULL_REQUEST_TEMPLATE.md` completely.
 
+## Working preferences
+
+- For every implementation task, create a fresh feature branch off `cmp-rewrite` automatically (no need to be asked). Name it after the change in kebab-case without platform prefixes unless the change is platform-specific (e.g. `fix/folder-detail-scroll-layout`, not `fix/ios-...`).
+
 ## Local Mac setup (replicable)
 
 Everything below is plain CLI/file setup and does not depend on a particular agent or IDE. Machine-wide state lives under `$HOME` and is shared by all clones/worktrees; per-worktree state must be recreated for each new worktree. Verify with `xcodebuild -version`, `java -version` (17), `adb version`, and `emulator -list-avds` (expect `Nuvio_Pixel_10_API_36`); if any fail, follow the matching section below.
