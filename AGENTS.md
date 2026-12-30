@@ -134,14 +134,71 @@ env NUVIO_IOS_DISTRIBUTION=appstore xcodebuild test \
 - Commit subjects follow Conventional Commits (`fix(scope): ...`, `feat(scope): ...`, etc.); release notes are generated from them.
 - Strict contribution policy (`CONTRIBUTING.md`): only linked bug-fix work, UI glitch fixes with before/after proof, behavior fixes tied to a linked reproducible issue, small maintenance, docs accuracy, translations, or an explicitly approved feature request. No cosmetic-only UI changes, no unapproved behavior/product/dependency/architecture changes, no drive-by refactors or bundled unrelated cleanup. Keep each PR focused on one problem and fill `.github/PULL_REQUEST_TEMPLATE.md` completely.
 
-## Local Mac setup (this machine)
+## Local Mac setup (replicable)
 
-- Shell startup (`~/.zprofile`, sourced by `~/.zshrc`) exports Homebrew, `JAVA_HOME` (JDK 17), `ANDROID_HOME`/`ANDROID_SDK_ROOT` (`/opt/homebrew/share/android-commandlinetools`), `DEVELOPER_DIR` (`/Applications/Xcode.app/Contents/Developer`), and `~/.local/bin`. `xcode-select -p` still points at Command Line Tools; run `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer` once if system-wide selection is needed.
-- Gradle daemon uses JDK 17 via `~/.gradle/gradle.properties`; JVM test workers use JDK 21 via `~/.gradle/init.d/test-java21.gradle` because Robolectric 4.16 runs SDK 36 tests on Java 21+.
-- `local.properties` (ignored) sets `sdk.dir=/opt/homebrew/share/android-commandlinetools`. Installed: Android Studio, platform 37.1, build-tools 37.0.0, platform-tools, emulator, system image `android-36/google_apis/arm64-v8a`; AVD `Nuvio_Pixel_10_API_36`.
+Everything below is plain CLI/file setup and does not depend on a particular agent or IDE. Machine-wide state lives under `$HOME` and is shared by all clones/worktrees; per-worktree state must be recreated for each new worktree. Verify with `xcodebuild -version`, `java -version` (17), `adb version`, and `emulator -list-avds` (expect `Nuvio_Pixel_10_API_36`); if any fail, follow the matching section below.
+
+### New Mac bootstrap (machine-wide)
+
+1. Install tools:
+   ```bash
+   brew install openjdk@17 openjdk@21 fish gh
+   brew install --cask android-commandlinetools android-studio
+   ```
+2. Use full Xcode, not Command Line Tools: `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer` (or export `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` in every shell).
+3. Install Android SDK packages and the AVD into Homebrew's SDK root:
+   ```bash
+   export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
+   "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses
+   "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+     "platforms;android-37.1" "build-tools;37.0.0" "platform-tools" "emulator" \
+     "system-images;android-36;google_apis;arm64-v8a"
+   "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+     -n Nuvio_Pixel_10_API_36 -d pixel_10 \
+     -k "system-images;android-36;google_apis;arm64-v8a"
+   ```
+4. Configure **every shell you use** — zsh and Fish do not share startup files, so editing one does not update the other. Export:
+   - `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home` (CI-aligned Gradle JDK; JDK 21 is also installed for test workers)
+   - `ANDROID_HOME=/opt/homebrew/share/android-commandlinetools`, `ANDROID_SDK_ROOT="$ANDROID_HOME"`
+   - `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`
+   - PATH entries for `$JAVA_HOME/bin`, `$ANDROID_HOME/platform-tools`, `$ANDROID_HOME/emulator`, `/opt/homebrew/bin`, and `~/.local/bin`.
+   Current files: zsh uses `~/.zprofile` (sourced by `~/.zshrc`; guard with `NUVIO_DEV_ENV_LOADED` if desired); Fish uses `~/.config/fish/config.fish` (`set -gx ...` and `fish_add_path`). Open a new shell (or `source ~/.config/fish/config.fish`) after changing them.
+5. Gradle machine config (shared by all worktrees):
+   - `~/.gradle/gradle.properties`:
+     ```properties
+     org.gradle.java.home=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+     org.gradle.java.installations.paths=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home,/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+     ```
+   - `~/.gradle/init.d/test-java21.gradle` launches JVM test workers on JDK 21 because Robolectric 4.16 needs Java 21+ for SDK 36 tests while the project compiles with JDK 17:
+     ```groovy
+     allprojects {
+         tasks.withType(Test).configureEach {
+             javaLauncher = javaToolchains.launcherFor {
+                 languageVersion = JavaLanguageVersion.of(21)
+             }
+         }
+     }
+     ```
+6. Android Studio (optional): GUI apps do not inherit shell profiles, so point Studio's Android SDK at `/opt/homebrew/share/android-commandlinetools` (or make `~/Library/Android/sdk` a symlink to it). If Studio's first-run wizard creates a partial `~/Library/Android/sdk` without `system-images`, emulator launch fails with `Broken AVD system path`; point/symlink it to the Homebrew SDK instead.
+7. Xcode 27 ONNX workaround: `workflow/bin/fix-nuvio-onnx-swiftpm` (also symlink/copy it to `~/.local/bin/fix-nuvio-onnx-swiftpm` for PATH) repairs upstream `onnxruntime-libs` 1.28.2 macOS SwiftPM zips that contain malformed framework symlinks (`Resources/Resources`, `Headers/Headers`, `A/A`). It drops those entries from the cached zips, updates the SHA-256 checksums in `SourcePackages/checkouts/onnxruntime-libs/Package.swift`, and clears extracted artifacts. Run it from a worktree root after a fresh/failed SwiftPM resolution or after cleaning DerivedData/package caches; it scans default Xcode `DerivedData/iosApp-*`, the current worktree's `build/ios-derived*`, and any explicit derived-data paths passed as arguments. It is versioned on the `agent-memory` branch and synced with `git memory-sync`; on a new clone restore it with `git show agent-memory:workflow/bin/fix-nuvio-onnx-swiftpm > workflow/bin/fix-nuvio-onnx-swiftpm && chmod +x workflow/bin/fix-nuvio-onnx-swiftpm`, then symlink or copy it into `~/.local/bin`. Delete it once upstream packaging is fixed.
+
+### New clone or worktree checklist (per checkout)
+
+- Create ignored per-worktree files:
+  - `local.properties`: `sdk.dir=/opt/homebrew/share/android-commandlinetools`
+  - `.gradle/config.properties`: `java.home=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home` (used by Android Studio's `GRADLE_LOCAL_JAVA_HOME`).
+- Run `./scripts/prepare-ios-dependencies.sh` once: it initializes the `MPVKit` submodule and downloads the sibling XCFrameworks `../nuvio-engine/platform/apple/NuvioEngine.xcframework` and `../nuvio-usenet-engine/build/ios/NuvioUsenet.xcframework`. Siblings are relative to each worktree; if a new worktree is under a different parent directory it needs its own run (do not assume the main clone's siblings are reused).
+- Local memory files (`AGENTS.md`, `CLAUDE.md`, `workflow/local_feature_branch.md`) are ignored and absent from a fresh worktree/clone. Restore them from `origin/agent-memory`, e.g. `git show origin/agent-memory:AGENTS.md > AGENTS.md` (repeat for the other files; see `workflow/local_feature_branch.md`). The auto-restore hook lives in `.git/hooks/post-checkout` per clone.
+- If iOS package resolution hits the ONNX symlink failure in this worktree, run `workflow/bin/fix-nuvio-onnx-swiftpm` (or the `~/.local/bin` copy) from the worktree root (or pass its `build/ios-derived-*` path) after SwiftPM has populated the cached artifacts.
+
+### Known local behavior (as of Dec 30 2026)
+
+- Installed local versions: Xcode 27.3, JDK 17 + 21, Android platform 37.1/build-tools 37.0.0/platform-tools/emulator/system image `android-36/google_apis/arm64-v8a`, AVD `Nuvio_Pixel_10_API_36`, Android Studio configured with the Homebrew SDK.
 - Full test run that passes locally: `NUVIO_IOS_DISTRIBUTION=full ./gradlew :composeApp:testAndroidHostTest :composeApp:iosSimulatorArm64Test -Pnuvio.android.distribution=full`. Default iOS `appstore` policy disables Usenet, so `StreamAutoPlaySelectorTest` fails unless run with `full`.
-- Xcode 27 SwiftPM rejects malformed symlinks in the upstream `onnxruntime-libs` 1.28.2 macOS binary zips. The SwiftPM artifact cache zips and checkout `Package.swift` files are locally patched; rerun `~/.local/bin/fix-nuvio-onnx-swiftpm` after cleaning DerivedData or package caches (it patches default Xcode DerivedData, `build/ios-derived*`, or paths passed as arguments). iOS full sibling dependencies (`../nuvio-engine/...`, `../nuvio-usenet-engine/...`) are already prepared.
-- Verified launches: Android APK `androidApp/build/outputs/apk/full/debug/androidApp-full-debug.apk` has debug application id `com.nuviodebug.com` (component `com.nuviodebug.com/com.nuvio.app.MainActivity`); iOS simulator bundle id is `com.nuvio.app`. `scripts/run-mobile.sh` currently references stale `composeApp` APK output/task and iOS id `com.nuvio.app.Nuvio`, so use manual `adb`/`xcrun simctl` commands until fixed upstream.
+- App identifiers: Android debug APK `androidApp/build/outputs/apk/full/debug/androidApp-full-debug.apk` is `com.nuviodebug.com` with activity `com.nuvio.app.MainActivity`; iOS simulator bundle id is `com.nuvio.app`.
+- `scripts/run-mobile.sh` Android flow is fixed on local branch `fix/android-run-mobile` (uses `androidApp` tasks, correct APK paths, debug app id); iOS bundle id fix is on `fix/ios-run-mobile-bundle-id` (PR #3241). On unpatched `cmp-rewrite`, check the script or use the manual `adb`/`xcrun simctl` commands documented above.
+- Fish and zsh environments are separate; verify `adb`, `emulator`, and `java` resolve from the shell actually running the command.
+- `workflow/bin/fix-nuvio-onnx-swiftpm` is versioned on `agent-memory` (restore it from `origin/agent-memory`; `~/.local/bin/fix-nuvio-onnx-swiftpm` may be a symlink to it). Machine-local config not tracked in git: `~/.gradle/gradle.properties`, `~/.gradle/init.d/test-java21.gradle`, `~/.config/fish/config.fish`, `~/.zprofile`, `.git/agent-memory-sync`, and `.git/hooks/post-checkout`. Recreate them from this section on a new machine; never commit them to PR branches.
 
 ## References (load only what the task needs)
 

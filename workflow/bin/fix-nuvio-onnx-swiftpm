@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Repair onnxruntime-libs macOS SwiftPM artifacts rejected by Xcode 27.
+
+The upstream 1.28.2 macOS zips contain malformed framework symlinks. This drops
+the broken symlinks from the cached zips and updates matching package-checkout
+checksums in Xcode DerivedData (default or given paths). Run after cleaning
+DerivedData/package caches if Xcode package resolution fails again.
+"""
+import glob
+import hashlib
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import zipfile
+
+CACHE = os.path.expanduser("~/Library/Caches/org.swift.swiftpm/artifacts")
+
+
+def current_repo_root():
+    try:
+        output = subprocess.check_output(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=os.getcwd(),
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        if output:
+            return output
+    except Exception:
+        pass
+    return os.path.expanduser("~/Documents/GitHub/NuvioMobile")
+
+
+ROOT = current_repo_root()
+ARTIFACTS = [
+    ("https___github_com_csukuangfj_onnxruntime_libs_releases_download_v1_28_2_onnxruntime_macos_static_xcframework_1_28_2_xcframework_zip", "OnnxruntimeMacOS"),
+    ("https___github_com_csukuangfj_onnxruntime_libs_releases_download_v1_28_2_onnxruntime_macos_shared_xcframework_1_28_2_xcframework_zip", "OnnxruntimeMacOSShared"),
+]
+
+
+def patch_zip(path):
+    if not os.path.exists(path):
+        return None
+    with zipfile.ZipFile(path) as z:
+        bad = set()
+        for i in z.infolist():
+            if i.is_dir() or not stat.S_ISLNK((i.external_attr >> 16) & 0xFFFF):
+                continue
+            base = os.path.basename(i.filename)
+            parent = os.path.basename(os.path.dirname(i.filename))
+            if base == parent and base in ("Resources", "Headers", "A"):
+                bad.add(i.filename)
+        if bad:
+            tmp = path + ".new"
+            with zipfile.ZipFile(tmp, "w") as out:
+                for i in z.infolist():
+                    if i.filename in bad:
+                        continue
+                    zi = zipfile.ZipInfo(i.filename, date_time=i.date_time)
+                    zi.compress_type = i.compress_type
+                    zi.external_attr = i.external_attr
+                    zi.internal_attr = i.internal_attr
+                    zi.create_system = i.create_system
+                    out.writestr(zi, z.read(i.filename))
+            os.replace(tmp, path)
+            print(f"Patched cached zip: {os.path.basename(path)}")
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def patch_checkout(root, shas):
+    pkg = os.path.join(root, "SourcePackages/checkouts/onnxruntime-libs/Package.swift")
+    if not os.path.exists(pkg):
+        return
+    os.chmod(pkg, 0o644)
+    text = open(pkg).read()
+    changed = False
+    for target, sha in shas.items():
+        pat = re.compile(
+            r'(\.binaryTarget\(\s*name:\s*"' + re.escape(target)
+            + r'",\s*url:\s*"[^"]+",\s*checksum:\s*")([0-9a-f]+)(")'
+        )
+        text, n = pat.subn(lambda m: m.group(1) + sha + m.group(3), text)
+        changed = changed or bool(n)
+    if changed:
+        open(pkg, "w").write(text)
+        print(f"Patched checkout: {pkg}")
+    for target in shas:
+        for p in (
+            os.path.join(root, "SourcePackages/artifacts/onnxruntime-libs", target),
+            os.path.join(root, "SourcePackages/artifacts/extract/onnxruntime-libs", target),
+        ):
+            shutil.rmtree(p, ignore_errors=True)
+
+
+def main():
+    shas = {}
+    for fname, target in ARTIFACTS:
+        sha = patch_zip(os.path.join(CACHE, fname))
+        if sha:
+            shas[target] = sha
+    if len(shas) != len(ARTIFACTS):
+        print("Warning: ONNX Runtime cache zips not found; run one failed Xcode build first.", file=sys.stderr)
+        return 1
+    roots = list(sys.argv[1:])
+    roots += glob.glob(os.path.expanduser("~/Library/Developer/Xcode/DerivedData/iosApp-*"))
+    roots += glob.glob(os.path.join(ROOT, "build/ios-derived*"))
+    for root in roots:
+        patch_checkout(root, shas)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
