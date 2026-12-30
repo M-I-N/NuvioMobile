@@ -27,8 +27,9 @@ Toolchain used by CI: JDK 17, Gradle wrapper 9.4.1, AGP 9.2, Kotlin 2.4.10, Comp
 ./scripts/run-mobile.sh ios s full        # needs a booted simulator
 ./scripts/run-mobile.sh ios p appstore    # needs a connected device
 
-# iOS full build dependencies (init MPVKit submodule, download checksummed XCFrameworks).
-# Not needed for the default `appstore` distribution.
+# Initialize MPVKit and download checksummed full-distribution XCFrameworks.
+# Run once per worktree before any Xcode build (MPVKit is needed even for appstore)
+# and before `NUVIO_IOS_DISTRIBUTION=full` Gradle or iOS test builds.
 ./scripts/prepare-ios-dependencies.sh
 
 # iOS simulator build (README command; xcodebuild invokes Gradle for the Compose framework)
@@ -77,15 +78,15 @@ env NUVIO_IOS_DISTRIBUTION=appstore xcodebuild test \
 - There is no `./gradlew test` task covering the KMP app module; use `testAndroidHostTest` and `iosSimulatorArm64Test`.
 - CI does not run tests: `pr-full-debug-build.yml` only assembles the full debug APK, and `ios-test-build.yml` is a manual IPA build. Run tests locally.
 - Instrumentation tests live in `androidApp/src/androidTest` and use shared media fixtures from `testFixtures/`; they need an emulator/device and have no documented CI command.
-- No database/migration setup exists in this repo. Persistence is platform prefs/files (see storage pattern below). `local.properties` secrets are optional for compilation; blank values produce empty generated config objects.
+- No database/migration setup exists in this repo. Persistence is platform prefs/files (see storage pattern below). `local.properties` must exist before any Gradle invocation, even when its contents are blank and credentials come from environment variables, because `generateRuntimeConfigs` declares it as an `@InputFile` task input; blank values produce empty generated config objects.
 
 ## Environment quirks and setup
 
 - `gradle.properties` requests very large JVM heaps: Gradle `-Xmx12288M`, Kotlin daemon `-Xmx8192M`, Kotlin/Native `-Xmx16384M`. CI/scripts override them (`NUVIO_GRADLE_JVMARGS`, `NUVIO_KOTLIN_NATIVE_JVMARGS`, `KOTLIN_DAEMON_JVMARGS`). Low-RAM machines can OOM; override heaps rather than assuming the project is broken.
-- `composeApp/build.gradle.kts` generates runtime config Kotlin sources into `composeApp/build/generated/runtime-config/kotlin` from `local.properties`/environment (Supabase, Sentry, TMDB, Trakt, Simkl, MDBList, Premiumize, IntroDB, version, community URLs). Never commit secrets or edit generated config. `local.properties` is gitignored; Android still needs `sdk.dir` or `ANDROID_HOME`.
+- `composeApp/build.gradle.kts` generates runtime config Kotlin sources into `composeApp/build/generated/runtime-config/kotlin` from `local.properties`/environment (Supabase, Sentry, TMDB, Trakt, Simkl, MDBList, Premiumize, IntroDB, version, community URLs). Never commit secrets or edit generated config. `local.properties` is gitignored and must exist for Gradle tasks (it may be empty); Android still needs `sdk.dir` or `ANDROID_HOME`.
 - App version (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`) is read from `iosApp/Configuration/Version.xcconfig` by both Android and iOS Gradle builds. Bump it there. `store.json` / `store-beta.json` are published by CI (`update-store-source.yml`); do not hand-edit them.
 - First Android build downloads pinned native artifacts: sherpa-onnx AAR (SHA-256 verified) and Usenet prebuilt binaries per ABI (into `build/generated/usenet/`). Cached after download. `-PbuildUsenetFromSource=true -PusenetEngineSourceDir=/abs/path` builds Usenet from source and additionally needs Go, NDK, CMake.
-- iOS `full` needs sibling directories `../nuvio-engine/platform/apple/NuvioEngine.xcframework` and `../nuvio-usenet-engine/build/ios/NuvioUsenet.xcframework`; `./scripts/prepare-ios-dependencies.sh` downloads pinned, checksummed copies. `appstore` builds skip these. `MPVKit` is a local Swift package at `../MPVKit` backed by a git submodule.
+- iOS `full` needs sibling directories `../nuvio-engine/platform/apple/NuvioEngine.xcframework` and `../nuvio-usenet-engine/build/ios/NuvioUsenet.xcframework`; `./scripts/prepare-ios-dependencies.sh` downloads pinned, checksummed copies. `appstore` Gradle builds skip those XCFrameworks. The script also initializes the `MPVKit` submodule at `MPVKit/` in the repo root (referenced by Xcode as `../MPVKit`), which every Xcode app build needs even for `appstore`.
 - Xcode's `Compile Kotlin Framework` build phase runs `./gradlew :composeApp:embedAndSignAppleFrameworkForXcode`. It looks for `JAVA_HOME` and falls back to Homebrew `/opt/homebrew/opt/openjdk@17`. Do not invoke `embedAndSignAppleFrameworkForXcode` directly from a plain shell expecting it to work without Xcode-provided environment.
 - Xcode filesystem-synchronized groups are used: new `.swift` files placed under `iosApp/iosApp/`, `iosApp/DownloadsWidgetExtension/`, or `iosApp/iosAppTests/` are picked up automatically; avoid hand-editing `project.pbxproj` unless adding a new target/resource/package.
 - Only arm64 Apple Silicon simulator support exists (`iosSimulatorArm64`); no x86_64 simulator or desktop target. `iosSimulatorArm64Test` needs a full Xcode installation and an installed simulator runtime.
@@ -188,10 +189,10 @@ Everything below is plain CLI/file setup and does not depend on a particular age
 
 ### New clone or worktree checklist (per checkout)
 
-- Create ignored per-worktree files:
-  - `local.properties`: `sdk.dir=/opt/homebrew/share/android-commandlinetools`
+- Before the first Gradle/build invocation, create ignored per-worktree files:
+  - `local.properties`: at least `sdk.dir=/opt/homebrew/share/android-commandlinetools` (the file must exist even if environment variables supply all settings)
   - `.gradle/config.properties`: `java.home=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home` (used by Android Studio's `GRADLE_LOCAL_JAVA_HOME`).
-- Run `./scripts/prepare-ios-dependencies.sh` once: it initializes the `MPVKit` submodule and downloads the sibling XCFrameworks `../nuvio-engine/platform/apple/NuvioEngine.xcframework` and `../nuvio-usenet-engine/build/ios/NuvioUsenet.xcframework`. Siblings are relative to each worktree; if a new worktree is under a different parent directory it needs its own run (do not assume the main clone's siblings are reused).
+- Run `./scripts/prepare-ios-dependencies.sh` once per worktree before any Xcode build or `NUVIO_IOS_DISTRIBUTION=full` Gradle/iOS test work: it initializes the `MPVKit` submodule (needed by every Xcode app build, including `appstore`) and downloads the full-distribution sibling XCFrameworks `../nuvio-engine/platform/apple/NuvioEngine.xcframework` and `../nuvio-usenet-engine/build/ios/NuvioUsenet.xcframework`. Siblings are relative to each worktree; if a new worktree is under a different parent directory it needs its own run (do not assume the main clone's siblings are reused). Android-only Gradle tasks and `appstore` Kotlin compilation can succeed without this script, but do not skip it if you will run the documented full test command or any Xcode build.
 - Local memory files and agent-memory helper sources (`workflow/bin/fix-nuvio-onnx-swiftpm`, `workflow/bin/agent-memory-*`, `workflow/bin/setup-agent-memory`) are ignored and absent from a fresh worktree/clone. In a configured clone, new worktrees are populated by the shared `post-checkout` hook and `git memory-restore` refreshes any worktree from `origin/agent-memory`. On a fresh clone, fetch `origin/agent-memory` and bootstrap helpers/aliases/excludes/hook plus restore files with `git fetch origin agent-memory && git show origin/agent-memory:workflow/bin/setup-agent-memory | sh` (see `workflow/local_feature_branch.md`).
 - If iOS package resolution hits the ONNX symlink failure in this worktree, run `workflow/bin/fix-nuvio-onnx-swiftpm` (or the `~/.local/bin` copy) from the worktree root (or pass its `build/ios-derived-*` path) after SwiftPM has populated the cached artifacts.
 
