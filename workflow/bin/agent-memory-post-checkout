@@ -1,0 +1,18 @@
+#!/bin/sh
+# Keep local-only agent memory files present after checkout/new worktree.
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+cd "$top" || exit 0
+files="AGENTS.md CLAUDE.md workflow/local_feature_branch.md workflow/bin/fix-nuvio-onnx-swiftpm workflow/bin/agent-memory-sync workflow/bin/agent-memory-restore workflow/bin/agent-memory-post-checkout workflow/bin/setup-agent-memory"
+if git rev-parse --verify --quiet refs/heads/agent-memory >/dev/null; then
+  for f in $files; do
+    if [ ! -e "$f" ] && git cat-file -e "agent-memory:$f" 2>/dev/null; then
+      mkdir -p "$(dirname "$f")"
+      git show "agent-memory:$f" > "$f" || true
+      case "$f" in
+        workflow/bin/*)
+          chmod +x "$f" 2>/dev/null || true
+          ;;
+      esac
+    fi
+  done
+fi

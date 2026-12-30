@@ -1,0 +1,49 @@
+#!/bin/sh
+# Restore local-only agent memory files into the current worktree from the
+# latest agent-memory branch (origin when fetchable, otherwise local state).
+# Usage: git memory-restore
+set -eu
+
+# Git exports GIT_DIR when running shell aliases; clear it so git works from cwd.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE 2>/dev/null || true
+
+branch=agent-memory
+remote=origin
+files="AGENTS.md CLAUDE.md workflow/local_feature_branch.md workflow/bin/fix-nuvio-onnx-swiftpm workflow/bin/agent-memory-sync workflow/bin/agent-memory-restore workflow/bin/agent-memory-post-checkout workflow/bin/setup-agent-memory"
+
+top="$(git rev-parse --show-toplevel)" || exit 1
+cd "$top"
+
+ref=""
+if git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; then
+  ref="$branch"
+fi
+
+if git fetch --quiet "$remote" "+refs/heads/$branch:refs/remotes/$remote/$branch" 2>/dev/null; then
+  if git rev-parse --verify --quiet "refs/remotes/$remote/$branch" >/dev/null; then
+    ref="refs/remotes/$remote/$branch"
+  fi
+else
+  echo "Warning: could not fetch $remote/$branch; restoring from local state." >&2
+fi
+
+if [ -z "$ref" ]; then
+  echo "Branch $branch not found locally or on $remote." >&2
+  exit 1
+fi
+
+for f in $files; do
+  if ! git cat-file -e "$ref:$f" 2>/dev/null; then
+    echo "Skipping missing $f in $ref." >&2
+    continue
+  fi
+  mkdir -p "$(dirname "$f")"
+  git show "$ref:$f" > "$f"
+  case "$f" in
+    workflow/bin/*)
+      chmod +x "$f"
+      ;;
+  esac
+done
+
+echo "Restored memory files from $ref into $top."

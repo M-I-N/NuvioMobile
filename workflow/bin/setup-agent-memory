@@ -1,0 +1,102 @@
+#!/bin/sh
+# Bootstrap/repair local-only agent memory tooling in an existing clone.
+# Installs shared helpers, post-checkout hook, Git aliases, exclude entries,
+# PATH symlink, and restores memory files into the current checkout.
+# Usage from a fresh clone:
+#   git fetch origin agent-memory
+#   git show origin/agent-memory:workflow/bin/setup-agent-memory | sh
+set -eu
+
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE 2>/dev/null || true
+
+branch=agent-memory
+remote=origin
+files="AGENTS.md CLAUDE.md workflow/local_feature_branch.md workflow/bin/fix-nuvio-onnx-swiftpm workflow/bin/agent-memory-sync workflow/bin/agent-memory-restore workflow/bin/agent-memory-post-checkout workflow/bin/setup-agent-memory"
+
+top="$(git rev-parse --show-toplevel)" || exit 1
+cd "$top"
+
+if ! git fetch --quiet "$remote" "+refs/heads/$branch:refs/remotes/$remote/$branch" 2>/dev/null; then
+  echo "Warning: could not fetch $remote/$branch; using available refs." >&2
+fi
+
+ref=""
+if git rev-parse --verify --quiet "refs/remotes/$remote/$branch" >/dev/null; then
+  ref="refs/remotes/$remote/$branch"
+elif git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; then
+  ref="$branch"
+else
+  echo "Branch $branch not found locally or on $remote. Fetch $remote/$branch first." >&2
+  exit 1
+fi
+
+# Ensure the local branch exists so per-worktree hooks can restore from it.
+if ! git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; then
+  git branch "$branch" "$ref"
+fi
+
+common_dir="$(git rev-parse --git-common-dir)"
+case "$common_dir" in
+  /*) ;;
+  *) common_dir="$top/$common_dir" ;;
+esac
+
+# Restore working copies from the agent-memory branch.
+for f in $files; do
+  if ! git cat-file -e "$ref:$f" 2>/dev/null; then
+    echo "Missing $f in $ref; cannot continue." >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$f")"
+  git show "$ref:$f" > "$f"
+  case "$f" in
+    workflow/bin/*)
+      chmod +x "$f"
+      ;;
+  esac
+done
+
+# Install shared helpers and the common post-checkout hook.
+install_helper() {
+  src="$1"
+  dst="$2"
+  mkdir -p "$(dirname "$dst")"
+  if [ -e "$dst" ] && ! cmp -s "$src" "$dst"; then
+    backup="$dst.pre-agent-memory.$(date +%Y%m%d%H%M%S)"
+    cp "$dst" "$backup"
+    echo "Backed up existing $dst to $backup"
+  fi
+  cp "$src" "$dst"
+  chmod +x "$dst"
+}
+
+install_helper "$top/workflow/bin/agent-memory-sync" "$common_dir/agent-memory-sync"
+install_helper "$top/workflow/bin/agent-memory-restore" "$common_dir/agent-memory-restore"
+install_helper "$top/workflow/bin/agent-memory-post-checkout" "$common_dir/hooks/post-checkout"
+
+# Configure aliases to resolve shared helpers from any linked worktree.
+git config --local alias.memory-sync '!sh "$(git rev-parse --git-common-dir)/agent-memory-sync"'
+git config --local alias.memory-restore '!sh "$(git rev-parse --git-common-dir)/agent-memory-restore"'
+
+# Keep local-only working copies ignored without committing them to PR branches.
+exclude="$common_dir/info/exclude"
+mkdir -p "$common_dir/info"
+touch "$exclude"
+for f in $files; do
+  if ! grep -Fqx "$f" "$exclude"; then
+    printf '%s\n' "$f" >> "$exclude"
+  fi
+done
+
+# Expose the ONNX helper on PATH when ~/.local/bin is available.
+link="$HOME/.local/bin/fix-nuvio-onnx-swiftpm"
+if mkdir -p "$HOME/.local/bin" 2>/dev/null; then
+  if [ -L "$link" ] || [ ! -e "$link" ]; then
+    ln -sfn "$top/workflow/bin/fix-nuvio-onnx-swiftpm" "$link"
+  else
+    echo "Note: $link exists and is not a symlink; left unchanged." >&2
+  fi
+fi
+
+echo "Installed agent-memory tooling into $common_dir."
+echo "Restored memory files from $ref into $top."

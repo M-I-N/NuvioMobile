@@ -1,0 +1,125 @@
+#!/bin/sh
+# Sync local ignored AGENTS.md/CLAUDE.md working copies from the main checkout
+# into the agent-memory branch without switching any checkout.
+# Safe to invoke from the main checkout or any linked worktree.
+# Usage: git memory-sync
+set -eu
+
+# Git exports GIT_DIR when running shell aliases; clear it so git -C works.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE 2>/dev/null || true
+
+branch=agent-memory
+remote=origin
+files="AGENTS.md CLAUDE.md workflow/local_feature_branch.md workflow/bin/fix-nuvio-onnx-swiftpm workflow/bin/agent-memory-sync workflow/bin/agent-memory-restore workflow/bin/agent-memory-post-checkout workflow/bin/setup-agent-memory"
+
+invoking_top="$(git rev-parse --show-toplevel)" || exit 1
+cd "$invoking_top"
+
+common_dir="$(git rev-parse --git-common-dir)"
+case "$common_dir" in
+  /*) ;;
+  *) common_dir="$invoking_top/$common_dir" ;;
+esac
+
+main_top="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
+if [ -z "$main_top" ] || [ ! -d "$main_top" ]; then
+  echo "Could not determine the main worktree." >&2
+  exit 1
+fi
+
+current="$(git -C "$main_top" symbolic-ref --quiet --short HEAD || true)"
+if [ "$current" = "$branch" ]; then
+  echo "Refusing to run while $branch is checked out in $main_top." >&2
+  exit 1
+fi
+
+for f in $files; do
+  if [ ! -f "$main_top/$f" ]; then
+    echo "Missing $main_top/$f; restore it in the main checkout first." >&2
+    exit 1
+  fi
+done
+
+if ! git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; then
+  if git rev-parse --verify --quiet "refs/remotes/$remote/$branch" >/dev/null; then
+    git branch "$branch" "refs/remotes/$remote/$branch"
+  else
+    echo "Branch $branch not found locally or on $remote." >&2
+    exit 1
+  fi
+fi
+
+worktree="$common_dir/agent-memory-worktree"
+
+if [ ! -e "$worktree/.git" ]; then
+  git worktree prune
+  git worktree add --quiet "$worktree" "$branch"
+fi
+
+if [ "$(git -C "$worktree" symbolic-ref --quiet --short HEAD || true)" != "$branch" ]; then
+  echo "Worktree $worktree is not on $branch; resolve it manually." >&2
+  exit 1
+fi
+
+if [ -n "$(git -C "$worktree" status --porcelain)" ]; then
+  echo "Worktree $worktree has uncommitted changes;" >&2
+  echo "resolve them manually before syncing." >&2
+  exit 1
+fi
+
+for f in $files; do
+  mkdir -p "$(dirname "$worktree/$f")"
+  cp "$main_top/$f" "$worktree/$f"
+  case "$f" in
+    workflow/bin/*)
+      chmod +x "$worktree/$f"
+      ;;
+  esac
+done
+
+cd "$worktree"
+git add -f -- $files
+if ! git diff --cached --quiet; then
+  git commit -q -m "docs(agent): update memory"
+  echo "Committed memory update on $branch."
+fi
+
+# Fetch remote branch best-effort; if offline, the local commit is still saved.
+if ! git fetch --quiet "$remote" "+refs/heads/$branch:refs/remotes/$remote/$branch" 2>/dev/null; then
+  echo "Warning: could not fetch $remote/$branch (offline?). Continuing with local state." >&2
+fi
+
+if git rev-parse --verify --quiet "refs/remotes/$remote/$branch" >/dev/null; then
+  if ! git merge-base --is-ancestor "refs/remotes/$remote/$branch" HEAD; then
+    if ! git rebase "$remote/$branch"; then
+      echo "Rebase conflict in $worktree. Resolve it there, then rerun git memory-sync." >&2
+      exit 1
+    fi
+  fi
+fi
+
+if git rev-parse --verify --quiet "refs/remotes/$remote/$branch" >/dev/null \
+  && [ "$(git rev-parse HEAD)" = "$(git rev-parse "refs/remotes/$remote/$branch")" ]; then
+  echo "Memory files already match $remote/$branch."
+else
+  if ! git push --quiet "$remote" "$branch"; then
+    echo "Local commit kept on $branch, but push to $remote failed. Rerun git memory-sync when online." >&2
+    exit 1
+  fi
+  echo "Pushed memory update to $remote/$branch."
+fi
+
+for f in $files; do
+  mkdir -p "$(dirname "$main_top/$f")"
+  cp "$worktree/$f" "$main_top/$f"
+  case "$f" in
+    workflow/bin/*)
+      chmod +x "$main_top/$f"
+      ;;
+  esac
+done
+
+if [ "$invoking_top" != "$main_top" ]; then
+  echo "Updated main checkout: $main_top"
+  echo "Run 'git memory-restore' in this worktree to refresh its local copies."
+fi
