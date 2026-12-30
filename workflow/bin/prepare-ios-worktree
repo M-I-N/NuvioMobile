@@ -1,0 +1,71 @@
+#!/bin/bash
+# Per-worktree iOS setup: prepare MPVKit/XCFrameworks and prewarm Xcode SwiftPM.
+# Automatically repairs the Xcode 27 ONNX Runtime artifact issue on failure.
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+if [[ -z "${repo_root}" ]]; then
+    echo "Run prepare-ios-worktree from inside a NuvioMobile checkout." >&2
+    exit 1
+fi
+cd "${repo_root}"
+
+if [[ ! -f scripts/prepare-ios-dependencies.sh ]]; then
+    echo "Missing scripts/prepare-ios-dependencies.sh in ${repo_root}." >&2
+    exit 1
+fi
+./scripts/prepare-ios-dependencies.sh
+
+project="iosApp/iosApp.xcodeproj"
+if [[ ! -f "${project}/project.pbxproj" ]]; then
+    echo "Missing ${project} in ${repo_root}." >&2
+    exit 1
+fi
+
+helper="${repo_root}/workflow/bin/fix-nuvio-onnx-swiftpm"
+if [[ ! -x "${helper}" ]]; then
+    helper="$(command -v fix-nuvio-onnx-swiftpm || true)"
+fi
+
+xcodebuild_bin="$(xcrun --find xcodebuild 2>/dev/null || true)"
+if [[ -z "${xcodebuild_bin}" || ! -x "${xcodebuild_bin}" ]]; then
+    echo "xcodebuild not found; install full Xcode and select it with xcode-select." >&2
+    exit 1
+fi
+
+log="$(mktemp "${TMPDIR:-/tmp}/nuvio-ios-packages.XXXXXX")"
+trap 'rm -f "${log}"' EXIT
+
+resolve_packages() {
+    "${xcodebuild_bin}" \
+        -project "${project}" \
+        -scheme iosApp \
+        -resolvePackageDependencies
+}
+
+echo "Resolving Xcode Swift packages..." >&2
+if resolve_packages >"${log}" 2>&1; then
+    echo "Xcode Swift packages are ready." >&2
+    exit 0
+fi
+
+if ! grep -qiE 'onnxruntime' "${log}"; then
+    cat "${log}" >&2
+    exit 1
+fi
+
+if [[ -z "${helper}" || ! -x "${helper}" ]]; then
+    echo "Xcode package resolution failed on ONNX Runtime, but fix-nuvio-onnx-swiftpm is missing." >&2
+    cat "${log}" >&2
+    exit 1
+fi
+
+echo "Repairing Xcode 27 ONNX Runtime SwiftPM artifacts..." >&2
+"${helper}" >&2 || true
+
+if ! resolve_packages >"${log}" 2>&1; then
+    cat "${log}" >&2
+    exit 1
+fi
+
+echo "Xcode Swift packages are ready." >&2

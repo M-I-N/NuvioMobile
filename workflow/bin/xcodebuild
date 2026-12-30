@@ -1,0 +1,85 @@
+#!/bin/bash
+# Local xcodebuild wrapper for NuvioMobile iOS builds.
+# Retries once after repairing the Xcode 27 ONNX Runtime SwiftPM artifact issue.
+set -uo pipefail
+
+real="$(/usr/bin/xcrun --find xcodebuild 2>/dev/null || true)"
+if [[ -z "${real}" || ! -x "${real}" ]]; then
+    echo "xcodebuild not found; install full Xcode and select it with xcode-select." >&2
+    exit 1
+fi
+
+args=("$@")
+project_path=""
+derived_paths=()
+i=0
+while [[ ${i} -lt ${#args[@]} ]]; do
+    case "${args[${i}]}" in
+        -project)
+            if [[ $((i + 1)) -lt ${#args[@]} ]]; then
+                project_path="${args[$((i + 1))]}"
+            fi
+            ;;
+        -derivedDataPath)
+            if [[ $((i + 1)) -lt ${#args[@]} ]]; then
+                derived_paths+=("${args[$((i + 1))]}")
+            fi
+            ;;
+    esac
+    i=$((i + 1))
+done
+
+is_nuvio_ios_project() {
+    local candidate="$1"
+    local dir base resolved
+    [[ -n "${candidate}" ]] || return 1
+    dir="$(cd "$(dirname "${candidate}")" 2>/dev/null && pwd -P)" || return 1
+    base="$(basename "${candidate}")"
+    resolved="${dir}/${base}"
+    [[ "${base}" == "iosApp.xcodeproj" ]] || return 1
+    [[ -f "${resolved}/project.pbxproj" ]] || return 1
+    grep -q 'Nuvio.app' "${resolved}/project.pbxproj"
+}
+
+if ! is_nuvio_ios_project "${project_path}"; then
+    exec "${real}" "$@"
+fi
+
+helper="${NUVIO_ONNX_HELPER:-}"
+if [[ -z "${helper}" ]]; then
+    repo_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    if [[ -n "${repo_root}" && -x "${repo_root}/workflow/bin/fix-nuvio-onnx-swiftpm" ]]; then
+        helper="${repo_root}/workflow/bin/fix-nuvio-onnx-swiftpm"
+    elif [[ -x "${HOME}/.local/bin/fix-nuvio-onnx-swiftpm" ]]; then
+        helper="${HOME}/.local/bin/fix-nuvio-onnx-swiftpm"
+    fi
+fi
+
+if [[ -z "${helper}" || ! -x "${helper}" ]]; then
+    exec "${real}" "$@"
+fi
+
+log="$(mktemp "${TMPDIR:-/tmp}/nuvio-xcodebuild.XXXXXX" 2>/dev/null || true)"
+if [[ -z "${log}" ]]; then
+    exec "${real}" "$@"
+fi
+trap 'rm -f "${log}"' EXIT
+
+"${real}" "$@" 2>&1 | tee "${log}"
+status="${PIPESTATUS[0]}"
+if [[ ${status} -eq 0 ]]; then
+    exit 0
+fi
+
+if grep -qiE 'onnxruntime' "${log}"; then
+    echo "Retrying after repairing Xcode 27 ONNX Runtime SwiftPM artifacts..." >&2
+    if [[ ${#derived_paths[@]} -gt 0 ]]; then
+        "${helper}" "${derived_paths[@]}" >&2 || true
+    else
+        "${helper}" >&2 || true
+    fi
+    "${real}" "$@"
+    exit $?
+fi
+
+exit "${status}"
