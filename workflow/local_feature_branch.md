@@ -4,9 +4,9 @@
 
 ## Layout
 
-- Ignored working copies in every checkout: `AGENTS.md`, `CLAUDE.md`, `workflow/local_feature_branch.md`, `workflow/bin/fix-nuvio-onnx-swiftpm`, `workflow/bin/agent-memory-sync`, `workflow/bin/agent-memory-restore`, `workflow/bin/agent-memory-post-checkout`, `workflow/bin/setup-agent-memory`.
+- Ignored working copies in every checkout: `AGENTS.md`, `CLAUDE.md`, `workflow/local_feature_branch.md`, `workflow/bin/fix-nuvio-onnx-swiftpm`, `workflow/bin/prepare-ios-worktree`, `workflow/bin/xcodebuild`, `workflow/bin/agent-memory-sync`, `workflow/bin/agent-memory-restore`, `workflow/bin/agent-memory-post-checkout`, `workflow/bin/setup-agent-memory`.
 - The **main checkout** is the single authoritative source for `git memory-sync`. Linked worktrees are mirrors: refresh them with `git memory-restore` instead of editing them there.
-- `~/.local/bin/fix-nuvio-onnx-swiftpm` is symlinked to the main checkout copy so it is available on PATH.
+- `~/.local/bin/fix-nuvio-onnx-swiftpm`, `~/.local/bin/prepare-ios-worktree`, and `~/.local/bin/xcodebuild` are symlinked to the main checkout copies so they are available on PATH (the `xcodebuild` wrapper shadows `/usr/bin/xcodebuild` for Nuvio iOS builds).
 - They are ignored via `.git/info/exclude` (and `AGENTS.md` via the upstream `.gitignore`), so feature-branch `git status` stays clean and PR diffs stay focused.
 - Backup branch: `agent-memory`, pushed to `origin/agent-memory` (the fork).
 - Hidden worktree: `.git/agent-memory-worktree` keeps `agent-memory` checked out permanently. This blocks `git switch agent-memory` in the main checkout, which would silently overwrite ignored working copies.
@@ -19,7 +19,7 @@ git fetch origin agent-memory
 git show origin/agent-memory:workflow/bin/setup-agent-memory | sh
 ```
 
-This restores the ignored working copies into the current checkout, installs the shared helpers and `post-checkout` hook into `.git`, configures both aliases, adds the exclude entries, symlinks the ONNX helper into `~/.local/bin`, and creates the local `agent-memory` branch if needed. Run it from the main checkout.
+This restores the ignored working copies into the current checkout, installs the shared helpers and `post-checkout` hook into `.git`, configures both aliases, adds the exclude entries, symlinks the ONNX/iOS helpers into `~/.local/bin`, and creates the local `agent-memory` branch if needed. Run it from the main checkout.
 
 ## Daily workflow
 
@@ -51,7 +51,7 @@ This restores the ignored working copies into the current checkout, installs the
 
 - Never check out `agent-memory` in the main worktree and never commit these files on a feature branch. If a branch accidentally tracks them, remove them from that branch before opening a PR.
 - Avoid `git clean -fdx` / `git clean -fdX`; it deletes ignored working copies. Use `git memory-restore` to restore them. In a configured clone, the shared `post-checkout` hook restores missing files in new worktrees from the local `agent-memory` branch.
-- The branch-backed sources under `workflow/bin/` are recoverable from `origin/agent-memory` on any machine; `setup-agent-memory` recreates the installed `.git` files, hook, aliases, exclude entries, and ONNX helper symlink. Other machine-local config (shell profiles, Gradle files, Android Studio settings) still needs separate setup as documented in `AGENTS.md`.
+- The branch-backed sources under `workflow/bin/` are recoverable from `origin/agent-memory` on any machine; `setup-agent-memory` recreates the installed `.git` files, hook, aliases, exclude entries, and ONNX/iOS helper symlinks. Other machine-local config (shell profiles, Gradle files, Android Studio settings) still needs separate setup as documented in `AGENTS.md`.
 
 ### Remote conflict recovery
 

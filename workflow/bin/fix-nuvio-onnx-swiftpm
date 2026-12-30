@@ -77,18 +77,19 @@ def patch_checkout(root, shas):
         return
     os.chmod(pkg, 0o644)
     text = open(pkg).read()
-    changed = False
+    changed_targets = []
     for target, sha in shas.items():
         pat = re.compile(
             r'(\.binaryTarget\(\s*name:\s*"' + re.escape(target)
             + r'",\s*url:\s*"[^"]+",\s*checksum:\s*")([0-9a-f]+)(")'
         )
         text, n = pat.subn(lambda m: m.group(1) + sha + m.group(3), text)
-        changed = changed or bool(n)
-    if changed:
+        if n:
+            changed_targets.append(target)
+    if changed_targets:
         open(pkg, "w").write(text)
         print(f"Patched checkout: {pkg}")
-    for target in shas:
+    for target in changed_targets:
         for p in (
             os.path.join(root, "SourcePackages/artifacts/onnxruntime-libs", target),
             os.path.join(root, "SourcePackages/artifacts/extract/onnxruntime-libs", target),

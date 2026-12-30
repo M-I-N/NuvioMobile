@@ -9,7 +9,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE 2>/dev/null || true
 
 branch=agent-memory
 remote=origin
-files="AGENTS.md CLAUDE.md workflow/local_feature_branch.md workflow/bin/fix-nuvio-onnx-swiftpm workflow/bin/agent-memory-sync workflow/bin/agent-memory-restore workflow/bin/agent-memory-post-checkout workflow/bin/setup-agent-memory"
+files="AGENTS.md CLAUDE.md workflow/local_feature_branch.md workflow/bin/fix-nuvio-onnx-swiftpm workflow/bin/prepare-ios-worktree workflow/bin/xcodebuild workflow/bin/agent-memory-sync workflow/bin/agent-memory-restore workflow/bin/agent-memory-post-checkout workflow/bin/setup-agent-memory"
 
 top="$(git rev-parse --show-toplevel)" || exit 1
 cd "$top"

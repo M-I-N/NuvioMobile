@@ -11,7 +11,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE 2>/dev/null || true
 
 branch=agent-memory
 remote=origin
-files="AGENTS.md CLAUDE.md workflow/local_feature_branch.md workflow/bin/fix-nuvio-onnx-swiftpm workflow/bin/agent-memory-sync workflow/bin/agent-memory-restore workflow/bin/agent-memory-post-checkout workflow/bin/setup-agent-memory"
+files="AGENTS.md CLAUDE.md workflow/local_feature_branch.md workflow/bin/fix-nuvio-onnx-swiftpm workflow/bin/prepare-ios-worktree workflow/bin/xcodebuild workflow/bin/agent-memory-sync workflow/bin/agent-memory-restore workflow/bin/agent-memory-post-checkout workflow/bin/setup-agent-memory"
 
 top="$(git rev-parse --show-toplevel)" || exit 1
 cd "$top"
@@ -88,14 +88,16 @@ for f in $files; do
   fi
 done
 
-# Expose the ONNX helper on PATH when ~/.local/bin is available.
-link="$HOME/.local/bin/fix-nuvio-onnx-swiftpm"
+# Expose the local iOS helpers on PATH when ~/.local/bin is available.
 if mkdir -p "$HOME/.local/bin" 2>/dev/null; then
-  if [ -L "$link" ] || [ ! -e "$link" ]; then
-    ln -sfn "$top/workflow/bin/fix-nuvio-onnx-swiftpm" "$link"
-  else
-    echo "Note: $link exists and is not a symlink; left unchanged." >&2
-  fi
+  for helper in fix-nuvio-onnx-swiftpm prepare-ios-worktree xcodebuild; do
+    link="$HOME/.local/bin/$helper"
+    if [ -L "$link" ] || [ ! -e "$link" ]; then
+      ln -sfn "$top/workflow/bin/$helper" "$link"
+    else
+      echo "Note: $link exists and is not a symlink; left unchanged." >&2
+    fi
+  done
 fi
 
 echo "Installed agent-memory tooling into $common_dir."
